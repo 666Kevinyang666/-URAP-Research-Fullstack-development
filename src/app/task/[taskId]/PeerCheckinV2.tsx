@@ -282,7 +282,7 @@ export default function PeerCheckinV2({ initialShown, initialEnded }: { initialS
           ) : (
             <div>
               <p>
-                Say hello and chat about what you&apos;re working on and how it&apos;s going. Use text or voice, whichever
+                Say hello and chat about what you’re working on and how it’s going. Use text or voice, whichever
                 you prefer.
               </p>
               {!available && (
