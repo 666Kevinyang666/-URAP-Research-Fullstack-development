@@ -68,7 +68,7 @@ Average task-reply length: standard 1,542 characters, sustainable 1,267 (about 1
 - **Neither version mentions conditions, groups or the study design**, in task replies or interview
   follow-ups.
 
-## Suggested wording changes (for Kevin and the PI; not applied)
+## Suggested wording changes (applied in week 7 behind `sustainableAiUsesPlan`; see the re-check below)
 
 All three change only the `version === "sustainable"` block of `buildSystemPrompt` in `src/lib/ai.ts`
 (Kevin's file). Standard stays as is.
