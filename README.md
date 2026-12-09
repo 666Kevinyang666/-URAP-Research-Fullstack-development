@@ -76,7 +76,8 @@ private HTTPS link (a Cloudflare quick tunnel: no account, no cost).
    and every run gets a new link. Data stays in `demo.db` between runs; `npm run demo:reset` deletes it.
 
 With `DEMO_TIME_SCALE=0.05` the session clock runs 20× faster: break prompts at 3:00 and 6:00 after
-Start work, the peer check-in at 4:30, and a 15-second break. Task time budgets aren't scaled (they
+Start work, the peer check-in at 4:30, a 15-second break, work-time notices at 7:30 and 8:00, and the
+work-time limit at 8:15 (so a demo session ends automatically about 8 minutes after Start work). Task time budgets aren't scaled (they
 compare against active task time), so set a 1-minute budget in the plan form to see the budget
 checkpoint after a minute of work. Run `DEMO_TIME_SCALE=1 npm run demo` for real timings.
 
@@ -107,10 +108,17 @@ Every version follows the same path; only flagged features differ inside the tas
 6. `/task/[taskId]`: the five tasks (task pages redirect to the current step until work has started).
    **Mark task complete** needs an answer of at least `minAnswerCharsToComplete` characters, then asks
    the completion questions. **End work** is disabled until all three required tasks are complete,
-   and then closes editing. **Withdraw from study** (sidebar footer) is available throughout.
+   and then closes editing. **Withdraw from study** (sidebar footer) is available throughout. At the
+   work-time limit (`sessionMaxMinutes`, default 165 minutes after Start work) the work period ends
+   automatically, even with required tasks incomplete (see [Session time limit](#session-time-limit)).
 7. End-of-session survey: `/survey?survey=end` → Qualtrics (`endSurveyUrl`) →
-   `/survey/return?survey=end&sid=...` → `/interview` (up to five questions, each with one AI follow-up) →
-   `/complete`.
+   `/survey/return?survey=end&sid=...` → `/interview` (five questions in every version with
+   `interviewEqualLength`, each with one AI follow-up) → `/complete`.
+
+Every session that ends has an **end reason**, shown in `/admin` and `sessions.csv` (`end_reason`):
+`completed` (End work), `time_limit` (ended automatically at the work-time limit), `withdrawn`, or
+`declined` (consent). It's derived from the event log (`session_end`, `session_time_limit`,
+`withdrawn`, `consent_declined`), so no schema change was needed.
 
 **Withdraw** ends the session immediately and shows `/exit` ("You have withdrawn from the study"). It
 skips the end survey and interview (pending PI decision); a withdrawn session can't reach them.
@@ -230,12 +238,13 @@ All study content is in `config/`; edit the JSON and restart (`npm run dev`, or 
 | Instructions and understanding check (per version) | `config/instructions.json` |
 | Interview questions (and which versions get each) | `config/interview.json` |
 | AI prices per model (for cost estimates) | `config/pricing.json` |
-| Survey URLs (placeholder; real links go in `.env`), prompt timings (breaks, peer check-in), checkpoint trigger, autosave/snapshot intervals, minimum answer length, which versions get focus mode and drafting notes, large-paste size | `config/study.json` |
+| Survey URLs (placeholder; real links go in `.env`), prompt timings (breaks, peer check-in), work-time limit and warnings, idle cutoff, checkpoint trigger, autosave/snapshot intervals, minimum answer length, which versions get focus mode and drafting notes, large-paste size, the sustainable AI plan switch, equal-length interview | `config/study.json` |
 | Which version gets which feature | `src/lib/features.ts` |
 | Consent text | `src/app/consent/page.tsx` (placeholder) |
 | Treatment prompt wording | `src/app/task/[taskId]/BudgetCheckpoint.tsx`, `BreakPrompt.tsx`, `PeerCheckinV2.tsx` |
 
-Details of each file are below.
+Details of each file are below. Decisions still open with the PI, and the config line for each,
+are in [`docs/pi-decisions.md`](docs/pi-decisions.md).
 
 ## Configuration
 
@@ -279,14 +288,29 @@ Details of each file are below.
   - `focusModeVersions` (`["none"]`) and `notesPadVersions` (`["none"]`): which versions get the
     `focusMode` and `notesPad` flags. Use `["none", "standard", "sustainable"]` to give them to everyone.
   - `largePasteChars` (`200`): a paste this long also logs `large_paste`.
+  - `sessionMaxMinutes` (`165`) and `sessionWarningMinutes` (`[150, 160]`): the work-time limit and
+    the notices before it, on the session clock (scaled by `demoTimeScale`). 165 leaves about 15 minutes
+    of the 3-hour session for the end survey and interview. `null` turns the limit off. See
+    [Session time limit](#session-time-limit).
+  - `idleCutoffMinutes` (`null` = off): stop counting active task time after this many minutes with
+    no input. See [Effort metrics](#effort-metrics).
+  - `sustainableAiUsesPlan` (`true`, **pending PI approval**): the sustainable assistant sees the
+    participant's task plan. See [AI proxy](#ai-proxy-and-ai-interview).
+  - `interviewEqualLength` (`true`): substitute interview questions so every version gets five. See
+    `config/interview.json`.
 - `OPENAI_API_KEY` / `OPENAI_MODEL` (in `.env`): credentials and model for the AI proxy and the AI
   interview. `OPENAI_MODEL` defaults to `gpt-5.6-terra` when unset — the same model is used for both
   AI versions' task chat, per the brief.
 - `config/interview.json`: the end-of-session interview guide. `questions` is a list of
-  `{ id, text, versions?, draft? }`: `versions` limits a question to some versions (the AI question is
-  asked in `standard` and `sustainable`, the check-in question only in `sustainable`), and `draft: true`
-  marks questions 2–5, which are **drafts pending PI review** (question 1 is the PI's). `mockFollowUp` is
-  the follow-up used in mock mode. Question 1 must apply to every version, since the opening line asks it.
+  `{ id, text, versions?, draft?, substitute? }`: `versions` limits a question to some versions (the AI
+  question is asked in `standard` and `sustainable`, the check-in question only in `sustainable`), and
+  `draft: true` marks questions 2–5 and the substitutes, which are **drafts pending PI review**
+  (question 1 is the PI's). `substitute: true` marks a neutral stand-in for a question a version
+  doesn't get, asked only with `interviewEqualLength: true`: `none` gets "What, if anything, did you do
+  to check or improve your answers before finishing?" (in place of the AI question) and `none` and
+  `standard` get "If you had more time, what would you have changed, and why?" (in place of the
+  check-in question). Substitutes must not mention AI, peers, conditions or other groups. `mockFollowUp`
+  is the follow-up used in mock mode. Question 1 must apply to every version, since the opening line asks it.
 
 ## Routes
 
@@ -313,8 +337,8 @@ Details of each file are below.
 | `POST /api/draft` | Autosave `{ taskId, content, trigger }`. |
 | `POST /api/snapshot` | Save plus interval snapshot `{ taskId, content }`. |
 | `POST /api/task/complete` / `reopen` | Change task status `{ taskId, content? }`. `complete` also takes `answers` (completion questions), logged first. `complete` returns `422` if the saved answer is under `minAnswerCharsToComplete` non-whitespace characters. |
-| `POST /api/session/end` | End work: saves, snapshots every draft and notes row, sets `endedAt`. `409 { error, incompleteRequired }` (and `end_work_blocked`) if any required task isn't complete. |
-| `POST /api/session/withdraw` | Withdraw from study `{ taskId?, content? }` → `{ next: "/exit" }`: saves, snapshots everything (`reason: "withdraw"`), sets `endedAt`, logs `withdrawn`. Work period only. |
+| `POST /api/session/end` | End work `{ taskId?, content?, notes?, reason? }`: saves the open task's text and notes, snapshots every draft and notes row, sets `endedAt` → `{ ok, endReason }`. `409 { error, incompleteRequired }` (and `end_work_blocked`) if any required task isn't complete, **unless the work-time limit has passed** (checked on the server): then it ends anyway with `endReason: "time_limit"` and logs `session_time_limit`. |
+| `POST /api/session/withdraw` | Withdraw from study `{ taskId?, content?, notes? }` → `{ next: "/exit" }`: saves, snapshots everything (`reason: "withdraw"`), sets `endedAt`, logs `withdrawn`. Work period only. |
 | `POST /api/notes` | Drafting notes autosave `{ taskId, content, trigger, snapshot? }` (`notesPad` versions only); `snapshot: true` also stores an interval snapshot. |
 | `POST /api/events` | Browser interaction events (allow-listed types only). |
 | `POST /api/ai` | AI proxy `{ taskId, message }`. Hidden/unused in the `none` version. |
@@ -434,6 +458,34 @@ one prompt is open at a time (`claimPrompt` in `Workspace.tsx`), and no prompt o
   task page wasn't open when a break came due, it shows when one next opens; if a later break is also
   due by then, the earlier one is logged as skipped (`missed`).
 
+### Session time limit
+
+The study session lasts 3 hours, so the work period can't run on indefinitely while End work is
+blocked. Every version, same text:
+
+- At each `sessionWarningMinutes` time (default 150:00 and 160:00 after Start work), a calm, non-blocking
+  notice above the task: "About 15 minutes of work time remain. Please make sure your required tasks
+  are complete." (then "About 5 minutes…"), with an **OK** button. Logged once each as `time_warning`;
+  a refresh shows the current notice again without logging it twice.
+- At `sessionMaxMinutes` (default 165:00): all prompts stop, the open task's text and drafting notes are
+  sent with the end request and saved, every draft and notes row gets an `end_work` snapshot, and the
+  work period ends **even if required tasks are incomplete** (this overrides the End work block).
+  Logged: `session_time_limit` with `incompleteRequired`, then `session_end` with
+  `endReason: "time_limit"`. The page shows "Work time is over. Your work has been saved." and
+  **Continue to survey**; the end survey and interview follow as usual.
+- **Server enforcement** (`@/lib/timeLimit`): once the session clock passes the limit, draft and notes
+  saves, snapshots, task complete/reopen, plan edits and AI requests return `409 { error, timeLimit: true }`,
+  and `POST /api/session/end` is allowed with incomplete required tasks. If the participant's tab was
+  closed at the limit, the next task page they open ends the work period on the server with the
+  stored text (`session_time_limit` `source: "server"`).
+- Pauses and breaks count (it's the session clock). All three timings are scaled by `demoTimeScale` /
+  `DEMO_TIME_SCALE` (`0.05`: notices at 7:30 and 8:00, limit at 8:15). `sessionMaxMinutes: null` turns
+  the limit off.
+- `/admin` shows a **Time limit** column (time left while working; when it was reached and the required
+  tasks still incomplete then; the number of notices) and the **End reason**. `sessions.csv` has
+  `end_reason`, `time_limit_reached`, `time_limit_at_utc`, `incomplete_required_at_time_limit` and
+  `time_warnings_shown`.
+
 ### Session clock
 
 `Session.workStartedAt` is set once by Start work and never reset. Elapsed time includes pauses.
@@ -489,7 +541,17 @@ Logged in every version; shown in the effort panel only where `effortDisplay` is
 - **Active time** per task (`TaskActiveTime.activeMs`): time with the task page open, the tab visible and
   the session not paused. The browser sends increments every 15 s, on pause and navigation, and by beacon
   when the tab is hidden or closed. A single increment over 10 min is clamped and logged as
-  `active_time_clamped`. Idle time with the tab visible still counts.
+  `active_time_clamped`. Idle time with the tab visible still counts, unless `idleCutoffMinutes` is set.
+- **Idle cutoff** (`idleCutoffMinutes`, every version, default `null` = off): with a value, active time
+  stops after that many minutes with no keyboard, mouse, touch or scroll input on the task page, and
+  resumes on the next input. The cutoff minutes themselves still count; only idle time past them is
+  dropped. Logged as `idle_start` / `idle_end` (with `idleMs`, the dropped time); `/admin` export has
+  `idle_count` / `idle_ms` in `sessions.csv`. Measured in real minutes (not scaled by `demoTimeScale`),
+  like active time. **Interaction with the time-budget checkpoint**: the checkpoint compares the plan's
+  budget with active time, so idle time past the cutoff delays it. With a 10-minute cutoff, a
+  participant who leaves the page open for an hour reaches a 30-minute budget about 50 minutes later
+  than with the cutoff off. Pausing and focus-mode away time already stop the clock; the idle timer
+  restarts after them.
 - **AI requests** per task: count of `ai_assistant_message` events, i.e. requests that got a reply. A
   failed call (`ai_error`) doesn't count — it produced no reply and no change to the participant's work,
   so it shouldn't inflate this metric or trigger a checkpoint. The raw attempt is still in the event log
@@ -596,13 +658,22 @@ Two code paths talk to OpenAI, both through `callChatModel` in `@/lib/ai`:
   needs no separate table, so it survives a refresh or switching tasks and back. For the `sustainable`
   version, the prompt also tells the model not to routinely invite further revisions, per the brief's
   cognitive-closure manipulation. `standard` gets the same model with no such restriction.
+  With `sustainableAiUsesPlan: true` (default, pending PI approval), the sustainable prompt also gets
+  the task's plan (purpose, "good enough", time budget) and is told to answer "is it good enough /
+  finished / ready?" against the participant's own "good enough" description, without new criteria or
+  extra improvements; not to volunteer alternative concepts or "you could also…" ideas; to keep the
+  participant's own idea when asked to "make it better"; and never to mention the plan, instructions, a
+  study, conditions or other participants (suggestions 1–3 in `docs/ai-behavior-check.md`). Before a
+  plan is saved, the plan lines are left out. `false` restores the week 6 sustainable prompt.
+  `standard` is unchanged either way.
   Logs `ai_user_message` before the call and `ai_assistant_message` (or `ai_error` on failure) after.
 - `POST /api/interview` with `{ message }` — the end-of-session interview (`/interview`), every
   version including `none`. The server walks the `config/interview.json` guide (`nextInterviewStep` in
   `@/lib/interview`): question 1 (the static opening line) → the participant answers → **one short AI
   follow-up** based on their answer (`buildInterviewSystemPrompt`) → they answer → the next question,
   asked word for word without a model call → … → a closing line pointing to **Finish interview**.
-  Questions that don't apply to the version are skipped (`none`: 3 questions, `standard`: 4,
+  Questions that don't apply to the version are skipped; with `interviewEqualLength: true` (default),
+  neutral substitutes keep every version at 5 questions (otherwise `none`: 3, `standard`: 4,
   `sustainable`: 5). A failed model call logs no reply, so the participant's retry stays on the same
   step. Logs `interview_user_message`/`interview_assistant_message` (with `step`)/`interview_error`.
 
@@ -626,8 +697,10 @@ so the interview still runs through all its questions.
 
 Cost is estimated from the logged `usage` and `config/pricing.json` (USD per 1M tokens per model:
 `input`, `cachedInput`, `output`; a model logged with a dated suffix uses the entry it starts with).
-**The prices there are unverified planning numbers: check them against OpenAI's pricing page** and set
-`"verified": true` when you have. Cost = (input − cached) × input + cached × cachedInput + output ×
+The prices were checked against OpenAI's pricing page (Standard tier, short context) on 2026-12-09
+and match it; the file records the date (`verifiedOn`) and the source URL. Re-check before relying on
+an estimate, and update `asOf` / `verifiedOn` when you do. Cache-write surcharges and long-context
+(>272K input tokens) pricing aren't modelled; this app's prompts don't reach long context. Cost = (input − cached) × input + cached × cachedInput + output ×
 output; reasoning tokens are part of the output count. The formula is in `src/lib/cost.ts` and,
 duplicated, in `scripts/cost-report.mjs`.
 
@@ -657,18 +730,23 @@ the app's export and the Qualtrics exports join on `sid`.
 
 From `/admin` → **Export** (or `GET /admin/export`, `ADMIN_PASSWORD`):
 
-- **All data as one JSON file**: `?format=json` → `{ exportedAt, sessionCount, aiCost, sessions: { <sid>: {
+**All timestamps in the exports are UTC** (ISO 8601), and every timestamp column ends in `_utc`
+(`created_at_utc`, `timestamp_utc`, …). `/admin` shows times in the viewer's local time zone, with UTC
+on hover.
+
+- **All data as one JSON file**: `?format=json` → `{ exportedAt, timeZone, sessionCount, aiCost, sessions: { <sid>: {
   session, drafts, notes, snapshots, events, task_plans, active_time, ai_usage } } }`. Event payloads are
   included as JSON. `aiCost` is `{ pricingAsOf, note, calls, totalUsd }` for the exported sessions.
 - **CSV, one table per file**: `?format=csv&table=sessions|drafts|notes|snapshots|events|task_plans|active_time|ai_usage`.
   The first column is always `sid`. `sessions.csv` includes the version, peer, timestamps, journey stage
-  (`withdrawn` for a withdrawal), `withdrawn` / `withdrawn_at`, one status column per task,
+  (`withdrawn` for a withdrawal), `end_reason`, `withdrawn` / `withdrawn_at_utc`, the time-limit columns
+  (see [Session time limit](#session-time-limit)), one status column per task, `idle_count` / `idle_ms`,
   `focus_away_count` / `focus_away_ms` (focus mode), `paste_count` / `large_paste_count`, and
   `end_work_blocked_count`, and `ai_calls` / `ai_cost_usd` (see [AI cost](#ai-cost)). `ai_usage.csv` has
   one row per AI reply with its tokens and estimated cost. `notes.csv` has the drafting notes; `snapshots.csv` has a `kind` column
   (`draft`/`notes`). `events.csv` has the payload as a JSON string.
-- **The sessions table** in `/admin` shows the same: stage (withdrawn in red, with the time), times away
-  and total time away, and paste counts (large pastes in brackets).
+- **The sessions table** in `/admin` shows the same: stage (withdrawn in red, with the time), end
+  reason, time limit, times away and total time away, and paste counts (large pastes in brackets).
 - **One session**: add `&sid=<sid>` to any export, or use the JSON link in the sessions table.
 
 `docs/sample-records/` has a small export from a seeded demo run (fake test text only), showing each
@@ -705,8 +783,18 @@ This prototype is for demos and pilot testing. Before running the study:
 - **Outputs for blinded review**: export the final drafts without version labels or identifying details,
   in a format the reviewers can grade blind.
 - **AI model and cost**: a 4-session real-key pilot with `gpt-5.6-terra` ran on 2026-11-13; see
-  `docs/cost-report.md` and `docs/ai-behavior-check.md`. Verify `config/pricing.json` against OpenAI's
-  pricing page, and decide on Terra vs Luna.
+  `docs/cost-report.md` and `docs/ai-behavior-check.md`. `config/pricing.json` was verified on
+  2026-12-09. Decide on Terra vs Luna.
+- **Peer check-in invitation**: the PI's Treatment_Prompts document describes an Accept / Decline
+  invitation with a 60-second window, "Waiting for {peer}", and a shared 5:00 countdown in the room.
+  The app uses the document's screen copy in the room, but opens the room directly (no invitation step,
+  no countdown) and pairs by hand. See `docs/pi-decisions.md`.
+- **Dependencies** (`npm audit`, 2026-12-09): non-breaking fixes applied (Next 16.5.1, Prisma 7.10.1 and
+  patched transitive packages). 3 high-severity advisories remain, all in `effect` (a ReDoS in
+  `Schema.TemplateLiteral`), which only the Prisma CLI (`prisma` → `@prisma/config`) uses at build and
+  migrate time; the app's runtime never loads it. npm's only fix is a downgrade to Prisma 6, which would
+  break this Prisma 7 setup, so it's left until Prisma ships a patched `@prisma/config`. Re-run
+  `npm audit` before deploying.
 
 ## Logging from server code
 
