@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession, type CurrentSession } from "./session";
 import { getTask } from "./config";
-import { AnswerTooShortError, ConflictError } from "./errors";
+import { AnswerTooShortError, ConflictError, TimeLimitError } from "./errors";
 
 type Body = Record<string, unknown>;
 type Handler = (s: CurrentSession, body: Body) => Promise<Response>;
@@ -32,6 +32,8 @@ export function withSession(handler: Handler, opts: { allowEnded?: boolean } = {
     try {
       return await handler(s, body);
     } catch (e) {
+      // Work time is over (sessionMaxMinutes): 409 with timeLimit: true, so the browser ends the work period.
+      if (e instanceof TimeLimitError) return NextResponse.json({ error: e.message, timeLimit: true }, { status: 409 });
       if (e instanceof ConflictError) return error(409, e.message);
       if (e instanceof AnswerTooShortError) return error(422, e.message);
       console.error(e);

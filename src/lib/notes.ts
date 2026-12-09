@@ -3,6 +3,7 @@ import { logEvent } from "./logEvent";
 import type { CurrentSession } from "./session";
 import type { SnapshotReason } from "./constants";
 import { ConflictError } from "./errors";
+import { assertWithinTimeLimit } from "./timeLimit";
 
 // Drafting notes (versions with features.notesPad): one TaskNote per task, saved like the main
 // draft but never submitted. Same rules as Draft: revisionCount and a notes_save event only when
@@ -19,7 +20,15 @@ export function ensureNote(sessionId: string, taskId: string) {
   });
 }
 
-export async function saveNote(s: CurrentSession, taskId: string, content: string, trigger: string) {
+export async function saveNote(
+  s: CurrentSession,
+  taskId: string,
+  content: string,
+  trigger: string,
+  opts: { bypassTimeLimit?: boolean } = {},
+) {
+  // Edits after the work-time limit are refused (409); End work / Withdraw save the final notes with the bypass.
+  if (!opts.bypassTimeLimit) assertWithinTimeLimit(s);
   const { note, changed } = await prisma.$transaction(async (tx) => {
     const existing = await tx.taskNote.findUnique({ where: { sessionId_taskId: { sessionId: s.sessionId, taskId } } });
     if (existing && existing.content === content) return { note: existing, changed: false };

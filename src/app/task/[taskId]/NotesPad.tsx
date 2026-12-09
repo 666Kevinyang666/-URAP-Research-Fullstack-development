@@ -25,7 +25,7 @@ type Props = {
  */
 export default function NotesPad(props: Props) {
   const { sessionId, taskId, autosaveIntervalMs, snapshotIntervalMs } = props;
-  const { status, paused, focusAway, registerFlush } = useWorkspace();
+  const { status, paused, focusAway, registerFlush, registerNotesGetter } = useWorkspace();
   const storageKey = `notes-backup:${sessionId}:${taskId}`;
   const [content, setContent] = useState(props.initialContent);
   const [saveState, setSaveState] = useState<SaveState>("saved");
@@ -69,6 +69,11 @@ export default function NotesPad(props: Props) {
   );
 
   useEffect(() => registerFlush(() => save("navigate")), [registerFlush, save]);
+  // End work, Withdraw and the work-time limit send the current notes with the request.
+  useEffect(() => {
+    registerNotesGetter(() => contentRef.current);
+    return () => registerNotesGetter(null);
+  }, [registerNotesGetter]);
 
   // Recover unsaved notes from the local backup (same rule as the main editor).
   useEffect(() => {

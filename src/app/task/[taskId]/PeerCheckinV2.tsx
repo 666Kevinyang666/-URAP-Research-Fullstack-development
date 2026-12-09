@@ -55,7 +55,8 @@ function Recorder({ onSend, busy }: { onSend: (args: { audioBase64: string; mime
     setMicError(null);
     const mimeType = pickMimeType();
     if (!mimeType || !navigator.mediaDevices?.getUserMedia) {
-      setMicError("Voice recording isn't available in this browser. Use the text box below instead.");
+      // [Nitin, week 7] Screen copy from the PI's Treatment_Prompts document.
+      setMicError("Voice recording is unavailable. You can still type a message.");
       return;
     }
     try {
@@ -83,7 +84,7 @@ function Recorder({ onSend, busy }: { onSend: (args: { audioBase64: string; mime
       setRecording(true);
       stopTimerRef.current = setTimeout(stop, MAX_RECORDING_MS);
     } catch {
-      setMicError("Microphone access was denied. Use the text box below instead.");
+      setMicError("Voice recording is unavailable. You can still type a message."); // [Nitin, week 7] PI copy
     }
   }
 
@@ -104,7 +105,7 @@ function Recorder({ onSend, busy }: { onSend: (args: { audioBase64: string; mime
           </button>
         ) : (
           <button type="button" onClick={start} disabled={busy}>
-            Record a voice message
+            Record voice message
           </button>
         )}
         {recording && <span aria-live="polite">Recording… (up to 60s)</span>}
@@ -115,8 +116,8 @@ function Recorder({ onSend, busy }: { onSend: (args: { audioBase64: string; mime
           className="chat-input"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Or write a message"
-          aria-label="Text message to your peer"
+          placeholder="Message your peer"
+          aria-label="Message your peer"
           disabled={busy || recording}
         />
         <button type="submit" disabled={busy || recording || !text.trim()}>
@@ -267,19 +268,23 @@ export default function PeerCheckinV2({ initialShown, initialEnded }: { initialS
     >
       {open && (
         <>
-          <h2 id="peer-checkin-v2-title">Check in with your peer</h2>
+          {/* [Nitin, week 7] Heading, message and buttons use the PI's Treatment_Prompts copy. */}
+          <h2 id="peer-checkin-v2-title">Peer check-in</h2>
           {!loaded ? (
             <p>Connecting…</p>
           ) : !peerSessionId ? (
             <>
-              <p>No peer has been paired with this session.</p>
+              <p>The check-in is not available.</p>
               <button type="button" onClick={() => end("peer_unavailable")} disabled={busy}>
-                Continue working
+                Return to task
               </button>
             </>
           ) : (
             <div>
-              <p>Discuss what makes your work complete, by voice or text.</p>
+              <p>
+                Say hello and chat about what you’re working on and how it’s going. Use text or voice, whichever
+                you prefer.
+              </p>
               {!available && (
                 <p className="save-status not-saved">
                   Your peer isn&apos;t in their session right now; messages will wait for them.
@@ -298,7 +303,7 @@ export default function PeerCheckinV2({ initialShown, initialEnded }: { initialS
                   Return to task
                 </button>
                 <button type="button" onClick={() => end(sentAny ? "left" : "declined")} disabled={busy}>
-                  {sentAny ? "Leave" : "Decline"}
+                  {sentAny ? "Leave check-in" : "Decline"}
                 </button>
               </div>
             </div>

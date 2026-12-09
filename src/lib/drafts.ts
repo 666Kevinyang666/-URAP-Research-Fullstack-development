@@ -4,6 +4,7 @@ import type { CurrentSession } from "./session";
 import type { SnapshotReason } from "./constants";
 import { REQUIRED_TASK_IDS, TASKS } from "./config";
 import { getEffort } from "./effort";
+import { SESSION_MAX_MINUTES } from "./timing";
 import { getFeatures } from "./features";
 import { AnswerTooShortError, ConflictError } from "./errors";
 import {
@@ -13,7 +14,8 @@ import {
   isAnswerLongEnough,
   type CompletionAnswers,
 } from "./completion";
-import { createNoteSnapshot, snapshotAllNotes } from "./notes";
+import { createNoteSnapshot, saveNote, snapshotAllNotes } from "./notes";
+import { assertWithinTimeLimit } from "./timeLimit";
 
 export { ConflictError };
 
@@ -35,7 +37,10 @@ export async function saveDraft(
   taskId: string,
   content: string,
   trigger: string,
+  opts: { bypassTimeLimit?: boolean } = {},
 ) {
+  // Edits after the work-time limit are refused (409); End work / Withdraw save the final text with the bypass.
+  if (!opts.bypassTimeLimit) assertWithinTimeLimit(s);
   const { draft, changed } = await prisma.$transaction(async (tx) => {
     const existing = await tx.draft.findUnique({
       where: { sessionId_taskId: { sessionId: s.sessionId, taskId } },
@@ -95,6 +100,7 @@ export async function setTaskStatus(
   content: string | undefined,
   answers: CompletionAnswers | null = null,
 ) {
+  assertWithinTimeLimit(s);
   if (action === "complete" && content !== undefined) {
     await saveDraft(s, taskId, content, "complete");
   }
@@ -150,13 +156,31 @@ export function endWorkBlockedMessage(taskIds: string[]): string {
   return `Complete all required tasks before ending: ${labels.join(", ")}.`;
 }
 
-/** Save the open task's text if it was sent; a complete task is read-only, so skip it. */
-async function saveOpenTask(s: CurrentSession, taskId: string | null, content: string | undefined, trigger: string) {
-  if (!taskId || content === undefined) return;
-  try {
-    await saveDraft(s, taskId, content, trigger);
-  } catch (e) {
-    if (!(e instanceof ConflictError)) throw e;
+/**
+ * Save the open task's text (and drafting notes) if they were sent; a complete task is read-only,
+ * so skip it. Allowed past the work-time limit: this is the final save of End work / Withdraw.
+ */
+async function saveOpenTask(
+  s: CurrentSession,
+  taskId: string | null,
+  content: string | undefined,
+  trigger: string,
+  notes?: string,
+) {
+  if (!taskId) return;
+  if (content !== undefined) {
+    try {
+      await saveDraft(s, taskId, content, trigger, { bypassTimeLimit: true });
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+    }
+  }
+  if (notes !== undefined && getFeatures(s.version).notesPad) {
+    try {
+      await saveNote(s, taskId, notes, trigger, { bypassTimeLimit: true });
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+    }
   }
 }
 
@@ -171,10 +195,17 @@ function effortByTask(s: CurrentSession, drafts: { taskId: string; status: strin
 
 /**
  * End the work session: save the open task, snapshot every draft (and notes), set endedAt.
- * Callers check getIncompleteRequired first (POST /api/session/end does).
+ * Callers check getIncompleteRequired first (POST /api/session/end does), unless the work-time
+ * limit has passed: then `timeLimit` is set, session_time_limit is logged with the incomplete
+ * required tasks, and session_end carries endReason "time_limit" (otherwise "completed").
  */
-export async function endWork(s: CurrentSession, taskId: string | null, content: string | undefined) {
-  await saveOpenTask(s, taskId, content, "end_work");
+export async function endWork(
+  s: CurrentSession,
+  taskId: string | null,
+  content: string | undefined,
+  opts: { notes?: string; timeLimit?: boolean; source?: "browser" | "server" } = {},
+) {
+  await saveOpenTask(s, taskId, content, opts.timeLimit ? "time_limit" : "end_work", opts.notes);
   const drafts = await prisma.draft.findMany({ where: { sessionId: s.sessionId } });
   for (const d of drafts) await createSnapshot(s, d.taskId, "end_work");
   if (getFeatures(s.version).notesPad) await snapshotAllNotes(s, "end_work");
@@ -184,9 +215,18 @@ export async function endWork(s: CurrentSession, taskId: string | null, content:
     await prisma.session.update({ where: { sessionId: s.sessionId }, data: { endedAt: new Date() } });
   }
   const completeIds = new Set(drafts.filter((d) => d.status === "complete").map((d) => d.taskId));
+  const incompleteRequired = REQUIRED_TASK_IDS.filter((id) => !completeIds.has(id));
+  if (opts.timeLimit && !alreadyEnded) {
+    await logEvent(s.sessionId, s.version, taskId, "session_time_limit", {
+      incompleteRequired,
+      sessionMaxMinutes: SESSION_MAX_MINUTES,
+      source: opts.source ?? "browser",
+    });
+  }
   await logEvent(s.sessionId, s.version, taskId, "session_end", {
     alreadyEnded,
-    incompleteRequired: REQUIRED_TASK_IDS.filter((id) => !completeIds.has(id)),
+    endReason: opts.timeLimit ? "time_limit" : "completed",
+    incompleteRequired,
     drafts: await effortByTask(s, drafts),
   });
 }
@@ -196,8 +236,8 @@ export async function endWork(s: CurrentSession, taskId: string | null, content:
  * task, snapshot every draft and notes row (reason "withdraw"), set endedAt and log
  * `withdrawn`. The participant then sees the exit page; the end survey and interview are skipped.
  */
-export async function withdraw(s: CurrentSession, taskId: string | null, content: string | undefined) {
-  await saveOpenTask(s, taskId, content, "withdraw");
+export async function withdraw(s: CurrentSession, taskId: string | null, content: string | undefined, notes?: string) {
+  await saveOpenTask(s, taskId, content, "withdraw", notes);
   const drafts = await prisma.draft.findMany({ where: { sessionId: s.sessionId } });
   for (const d of drafts) await createSnapshot(s, d.taskId, "withdraw");
   if (getFeatures(s.version).notesPad) await snapshotAllNotes(s, "withdraw");

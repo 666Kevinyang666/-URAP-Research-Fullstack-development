@@ -4,6 +4,9 @@ import { isVersion, type Version } from "./constants";
 import { getJourneyStage, type JourneyStage } from "./journey";
 import { logEvent } from "./logEvent";
 import { checkBasicAuth } from "./basicAuth";
+import { usageCostUsd, usageTokens, PRICING_AS_OF } from "./cost";
+import { endReasonFrom, type EndReason } from "./timeLimit";
+import { SESSION_MAX_MS, elapsedSince } from "./timing";
 
 // Researcher admin (/admin): session links, the sessions table and data export.
 // Not part of the participant flow; protected by ADMIN_PASSWORD (src/proxy.ts, and again here).
@@ -79,6 +82,10 @@ export type SessionRow = {
   workStartedAt: string | null;
   endedAt: string | null;
   stage: JourneyStage | "not_opened";
+  /** How the session ended (completed = End work, time_limit, withdrawn, declined), or null while it hasn't. */
+  endReason: EndReason | null;
+  /** Work time left on the session clock (scaled ms) for a session still working, else null. */
+  workTimeLeftMs: number | null;
   tasks: { id: string; title: string; status: string }[];
   metrics: SessionMetrics;
 };
@@ -95,9 +102,36 @@ export type SessionMetrics = {
   largePasteCount: number;
   /** Refused End work requests (end_work_blocked). */
   endWorkBlockedCount: number;
+  /** Work-time limit: when it ended the session (session_time_limit), and the required tasks still incomplete then. */
+  timeLimitAt: string | null;
+  incompleteAtTimeLimit: string[];
+  /** Work-time notices shown (time_warning). */
+  timeWarnings: number;
+  /** idleCutoffMinutes: idle stretches past the cutoff (idle_end) and their total length. */
+  idleCount: number;
+  idleMs: number;
+  /** Event types that decide the end reason. */
+  endEvents: string[];
+  /** AI replies with logged usage (task assistant + interview follow-ups) and their estimated cost (config/pricing.json). */
+  aiCalls: number;
+  aiCostUsd: number;
 };
 
-const METRIC_EVENTS = ["withdrawn", "focus_returned", "paste", "large_paste", "end_work_blocked"];
+/** Events whose payload carries OpenAI usage (one per model reply). */
+const AI_USAGE_EVENTS = ["ai_assistant_message", "interview_assistant_message"];
+
+const METRIC_EVENTS = [
+  "withdrawn",
+  "focus_returned",
+  "paste",
+  "large_paste",
+  "end_work_blocked",
+  "session_time_limit",
+  "time_warning",
+  "idle_end",
+  "session_end",
+  "consent_declined",
+];
 
 function emptyMetrics(): SessionMetrics {
   return {
@@ -107,12 +141,20 @@ function emptyMetrics(): SessionMetrics {
     pasteCount: 0,
     largePasteCount: 0,
     endWorkBlockedCount: 0,
+    timeLimitAt: null,
+    incompleteAtTimeLimit: [],
+    timeWarnings: 0,
+    idleCount: 0,
+    idleMs: 0,
+    endEvents: [],
+    aiCalls: 0,
+    aiCostUsd: 0,
   };
 }
 
 /** Every session plus every created link that hasn't been opened yet, newest first. */
 export async function listSessions(): Promise<SessionRow[]> {
-  const [sessions, linkEvents, peerEvents, drafts, metricEvents] = await Promise.all([
+  const [sessions, linkEvents, peerEvents, drafts, metricEvents, aiEvents] = await Promise.all([
     prisma.session.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.event.findMany({ where: { eventType: "admin_link_created" }, orderBy: { id: "asc" } }),
     prisma.event.findMany({ where: { eventType: "peer_paired" }, orderBy: { id: "asc" } }),
@@ -121,6 +163,7 @@ export async function listSessions(): Promise<SessionRow[]> {
       where: { eventType: { in: METRIC_EVENTS } },
       select: { sessionId: true, eventType: true, payload: true, timestamp: true },
     }),
+    prisma.event.findMany({ where: { eventType: { in: AI_USAGE_EVENTS } }, select: { sessionId: true, payload: true } }),
   ]);
   const metricsBySid = new Map<string, SessionMetrics>();
   for (const e of metricEvents) {
@@ -134,6 +177,28 @@ export async function listSessions(): Promise<SessionRow[]> {
     } else if (e.eventType === "paste") m.pasteCount++;
     else if (e.eventType === "large_paste") m.largePasteCount++;
     else if (e.eventType === "end_work_blocked") m.endWorkBlockedCount++;
+    else if (e.eventType === "time_warning") m.timeWarnings++;
+    else if (e.eventType === "idle_end") {
+      m.idleCount++;
+      const idleMs = (e.payload as { idleMs?: unknown } | null)?.idleMs;
+      if (typeof idleMs === "number" && idleMs > 0) m.idleMs += Math.round(idleMs);
+    } else if (e.eventType === "session_time_limit") {
+      m.timeLimitAt ??= e.timestamp.toISOString();
+      const inc = (e.payload as { incompleteRequired?: unknown } | null)?.incompleteRequired;
+      if (Array.isArray(inc)) m.incompleteAtTimeLimit = inc.map(String);
+    }
+    if (["withdrawn", "session_time_limit", "session_end", "consent_declined"].includes(e.eventType)) {
+      m.endEvents.push(e.eventType);
+    }
+  }
+  for (const e of aiEvents) {
+    const p = e.payload as { model?: unknown; usage?: unknown } | null;
+    const c = usageCostUsd(p?.model, p?.usage);
+    if (c === null) continue;
+    let m = metricsBySid.get(e.sessionId);
+    if (!m) metricsBySid.set(e.sessionId, (m = emptyMetrics()));
+    m.aiCalls++;
+    m.aiCostUsd += c;
   }
   const metricsFor = (sid: string) => metricsBySid.get(sid) ?? emptyMetrics();
   const linkBySid = new Map(linkEvents.map((e) => [e.sessionId, e]));
@@ -169,6 +234,11 @@ export async function listSessions(): Promise<SessionRow[]> {
       stage: version
         ? await getJourneyStage({ sessionId: s.sessionId, version, endedAt: s.endedAt, workStartedAt: s.workStartedAt })
         : "not_opened",
+      endReason: endReasonFrom(metricsFor(s.sessionId).endEvents),
+      workTimeLeftMs:
+        SESSION_MAX_MS !== null && s.workStartedAt && !s.endedAt
+          ? SESSION_MAX_MS - elapsedSince(s.workStartedAt)
+          : null,
       tasks: tasksFor(s.sessionId),
       metrics: metricsFor(s.sessionId),
     });
@@ -186,6 +256,8 @@ export async function listSessions(): Promise<SessionRow[]> {
       workStartedAt: null,
       endedAt: null,
       stage: "not_opened",
+      endReason: null,
+      workTimeLeftMs: null,
       tasks: tasksFor(e.sessionId),
       metrics: emptyMetrics(),
     });
@@ -203,6 +275,7 @@ export const EXPORT_TABLES = [
   "events",
   "task_plans",
   "active_time",
+  "ai_usage",
 ] as const;
 export type ExportTable = (typeof EXPORT_TABLES)[number];
 
@@ -225,19 +298,28 @@ export async function exportRows(table: ExportTable, sid?: string): Promise<Row[
           sid: r.sid,
           version: r.version,
           peer_sid: r.peer,
-          link_created_at: r.linkCreatedAt,
-          created_at: r.createdAt,
-          work_started_at: r.workStartedAt,
-          ended_at: r.endedAt,
+          link_created_at_utc: r.linkCreatedAt,
+          created_at_utc: r.createdAt,
+          work_started_at_utc: r.workStartedAt,
+          ended_at_utc: r.endedAt,
           stage: r.stage,
+          end_reason: r.endReason,
           withdrawn: r.metrics.withdrawnAt ? "true" : "false",
-          withdrawn_at: r.metrics.withdrawnAt,
+          withdrawn_at_utc: r.metrics.withdrawnAt,
+          time_limit_reached: r.metrics.timeLimitAt ? "true" : "false",
+          time_limit_at_utc: r.metrics.timeLimitAt,
+          incomplete_required_at_time_limit: r.metrics.incompleteAtTimeLimit.join(" "),
+          time_warnings_shown: r.metrics.timeWarnings,
           ...Object.fromEntries(r.tasks.map((t) => [`task_${t.id}`, t.status])),
           focus_away_count: r.metrics.focusAwayCount,
           focus_away_ms: r.metrics.focusAwayMs,
           paste_count: r.metrics.pasteCount,
           large_paste_count: r.metrics.largePasteCount,
           end_work_blocked_count: r.metrics.endWorkBlockedCount,
+          idle_count: r.metrics.idleCount,
+          idle_ms: r.metrics.idleMs,
+          ai_calls: r.metrics.aiCalls,
+          ai_cost_usd: Number(r.metrics.aiCostUsd.toFixed(6)),
         }));
     }
     case "notes":
@@ -245,7 +327,7 @@ export async function exportRows(table: ExportTable, sid?: string): Promise<Row[
         sid: n.sessionId,
         task_id: n.taskId,
         revision_count: n.revisionCount,
-        updated_at: iso(n.updatedAt),
+        updated_at_utc: iso(n.updatedAt),
         content: n.content,
       }));
     case "drafts":
@@ -254,7 +336,7 @@ export async function exportRows(table: ExportTable, sid?: string): Promise<Row[
         task_id: d.taskId,
         status: d.status,
         revision_count: d.revisionCount,
-        updated_at: iso(d.updatedAt),
+        updated_at_utc: iso(d.updatedAt),
         content: d.content,
       }));
     case "snapshots":
@@ -263,14 +345,14 @@ export async function exportRows(table: ExportTable, sid?: string): Promise<Row[
         task_id: s.taskId,
         kind: s.kind,
         reason: s.reason,
-        created_at: iso(s.createdAt),
+        created_at_utc: iso(s.createdAt),
         content: s.content,
       }));
     case "events":
       return (await prisma.event.findMany({ where, orderBy: { id: "asc" } })).map((e) => ({
         sid: e.sessionId,
         event_id: e.id,
-        timestamp: iso(e.timestamp),
+        timestamp_utc: iso(e.timestamp),
         version: e.version,
         task_id: e.taskId,
         event_type: e.eventType,
@@ -283,15 +365,44 @@ export async function exportRows(table: ExportTable, sid?: string): Promise<Row[
         purpose: p.purpose,
         good_enough: p.goodEnough,
         time_budget_minutes: p.timeBudgetMinutes,
-        created_at: iso(p.createdAt),
-        updated_at: iso(p.updatedAt),
+        created_at_utc: iso(p.createdAt),
+        updated_at_utc: iso(p.updatedAt),
       }));
+    case "ai_usage": {
+      // One row per model reply with logged usage; cost estimated with config/pricing.json.
+      const events = await prisma.event.findMany({
+        where: { ...where, eventType: { in: AI_USAGE_EVENTS } },
+        orderBy: { id: "asc" },
+      });
+      return events.flatMap((e) => {
+        const p = e.payload as { model?: unknown; usage?: unknown } | null;
+        const t = usageTokens(p?.usage);
+        if (!t) return [];
+        const c = usageCostUsd(p?.model, p?.usage);
+        return [
+          {
+            sid: e.sessionId,
+            event_id: e.id,
+            timestamp_utc: iso(e.timestamp),
+            version: e.version,
+            task_id: e.taskId,
+            call_type: e.eventType === "ai_assistant_message" ? "task_assistant" : "interview",
+            model: typeof p?.model === "string" ? p.model : null,
+            input_tokens: t.input,
+            cached_input_tokens: t.cachedInput,
+            output_tokens: t.output,
+            reasoning_tokens: t.reasoning,
+            cost_usd: c === null ? null : Number(c.toFixed(6)),
+          },
+        ];
+      });
+    }
     case "active_time":
       return (await prisma.taskActiveTime.findMany({ where, orderBy: { id: "asc" } })).map((a) => ({
         sid: a.sessionId,
         task_id: a.taskId,
         active_ms: a.activeMs,
-        updated_at: iso(a.updatedAt),
+        updated_at_utc: iso(a.updatedAt),
       }));
   }
 }
@@ -319,9 +430,22 @@ export async function exportJson(sid?: string) {
         .map(({ sid: _sid, payload, ...rest }) => ({ ...rest, payload: JSON.parse(String(payload)) })), // eslint-disable-line @typescript-eslint/no-unused-vars
       task_plans: pick("task_plans"),
       active_time: pick("active_time"),
+      ai_usage: pick("ai_usage"),
     };
   }
-  return { exportedAt: new Date().toISOString(), sessionCount: sids.length, sessions: bySid };
+  const aiCost = {
+    pricingAsOf: PRICING_AS_OF,
+    note: "Estimated from logged usage with config/pricing.json (checked against OpenAI's pricing page on that date).",
+    calls: tables.ai_usage.length,
+    totalUsd: Number(tables.ai_usage.reduce((a, r) => a + (typeof r.cost_usd === "number" ? r.cost_usd : 0), 0).toFixed(6)),
+  };
+  return {
+    exportedAt: new Date().toISOString(),
+    timeZone: "All timestamps are UTC, ISO 8601 (columns ending in _utc).",
+    sessionCount: sids.length,
+    aiCost,
+    sessions: bySid,
+  };
 }
 
 function csvCell(v: string | number | null): string {

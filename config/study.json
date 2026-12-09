@@ -13,5 +13,10 @@
   "minAnswerCharsToComplete": 50,
   "focusModeVersions": ["none"],
   "notesPadVersions": ["none"],
-  "largePasteChars": 200
+  "largePasteChars": 200,
+  "sessionMaxMinutes": 165,
+  "sessionWarningMinutes": [150, 160],
+  "idleCutoffMinutes": null,
+  "sustainableAiUsesPlan": true,
+  "interviewEqualLength": true
 }

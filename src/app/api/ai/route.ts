@@ -4,7 +4,9 @@ import { prisma } from "@/lib/db";
 import { logEvent } from "@/lib/logEvent";
 import { getTask } from "@/lib/config";
 import { getFeatures } from "@/lib/features";
-import { AI_MODEL, buildSystemPrompt, callChatModel, type ChatMessage } from "@/lib/ai";
+import { AI_MODEL, SUSTAINABLE_AI_USES_PLAN, buildSystemPrompt, callChatModel, type ChatMessage } from "@/lib/ai";
+import { getPlan } from "@/lib/plans"; // [Nitin, week 7]
+import { assertWithinTimeLimit } from "@/lib/timeLimit"; // [Nitin, week 7]
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_HISTORY_MESSAGES = 20;
@@ -22,6 +24,8 @@ export const POST = withSession(async (s, body) => {
     return error(400, "message is required");
   }
   const message = body.message.trim().slice(0, MAX_MESSAGE_LENGTH);
+  // [Nitin, week 7] No AI requests after the work-time limit (409, like other edits).
+  assertWithinTimeLimit(s);
 
   const [draft, priorEvents] = await Promise.all([
     prisma.draft.findUnique({ where: { sessionId_taskId: { sessionId: s.sessionId, taskId: task.id } } }),
@@ -46,7 +50,12 @@ export const POST = withSession(async (s, body) => {
 
   await logEvent(s.sessionId, s.version, task.id, "ai_user_message", { text: message, model: AI_MODEL });
 
-  const systemPrompt = buildSystemPrompt(task, draft?.content ?? "", s.version);
+  // [Nitin, week 7] sustainableAiUsesPlan: the sustainable prompt gets the task's plan (null = none yet).
+  const plan =
+    s.version === "sustainable" && SUSTAINABLE_AI_USES_PLAN && getFeatures(s.version).taskPlan
+      ? await getPlan(s.sessionId, task.id)
+      : null;
+  const systemPrompt = buildSystemPrompt(task, draft?.content ?? "", s.version, plan);
 
   try {
     const { text: reply, usage } = await callChatModel([

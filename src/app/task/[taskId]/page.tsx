@@ -10,7 +10,10 @@ import { getFeatures } from "@/lib/features";
 import ChatPane from "@/components/ChatPane";
 import TaskEditor from "./TaskEditor";
 import TaskNav, { type NavTask } from "./TaskNav";
-import { FlagBanner, PauseBanner, WorkspaceProvider } from "./Workspace";
+import { FlagBanner, PauseBanner, TimeWarningBanner, WorkspaceProvider } from "./Workspace";
+import { endWork } from "@/lib/drafts";
+import { getEndReason, isPastTimeLimit } from "@/lib/timeLimit";
+import { TIME_LIMIT_MESSAGE } from "@/lib/timing";
 import { getPauseState } from "@/lib/pause";
 import { getEffort } from "@/lib/effort";
 import { getPlan } from "@/lib/plans";
@@ -47,14 +50,22 @@ export default async function TaskPage({ params }: { params: Promise<{ taskId: s
   if (!session) return <NoSession />;
 
   // Consent, instructions and Start work come first; a declined session goes to /exit.
-  const stage = await getJourneyStage(session);
+  let stage = await getJourneyStage(session);
   if (stage !== "work" && stage !== "end_survey") redirect(stagePath(stage));
 
+  // Work-time limit: if the page is opened after the limit (e.g. the tab was closed when it
+  // passed), end the work period here, with the stored drafts and notes.
+  if (stage === "work" && isPastTimeLimit(session)) {
+    await endWork(session, null, undefined, { timeLimit: true, source: "server" });
+    stage = "end_survey";
+  }
+
   if (stage === "end_survey") {
+    const timeLimit = (await getEndReason(session.sessionId)) === "time_limit";
     return (
       <main>
-        <h1>Thank you</h1>
-        <p>Your work has been saved. Please continue to the survey.</p>
+        <h1>{timeLimit ? "Work time is over" : "Thank you"}</h1>
+        <p>{timeLimit ? `${TIME_LIMIT_MESSAGE} Please continue to the survey.` : "Your work has been saved. Please continue to the survey."}</p>
         <p>
           <a href="/survey?survey=end&from=ended_page">Continue to survey</a>
         </p>
@@ -99,6 +110,14 @@ export default async function TaskPage({ params }: { params: Promise<{ taskId: s
     ? await Promise.all([getPeerCheckinV2Shown(session.sessionId), getPeerCheckinV2Ended(session.sessionId)])
     : [false, false];
   const note = features.notesPad ? await ensureNote(session.sessionId, taskId) : null;
+  const warningsLogged = (
+    await prisma.event.findMany({
+      where: { sessionId: session.sessionId, eventType: "time_warning" },
+      select: { payload: true },
+    })
+  )
+    .map((e) => (e.payload as { warningIndex?: unknown } | null)?.warningIndex)
+    .filter((i): i is number => typeof i === "number");
 
   return (
     // key: focus mode switches tasks client-side, so each task needs fresh workspace state.
@@ -121,11 +140,13 @@ export default async function TaskPage({ params }: { params: Promise<{ taskId: s
       }
       initialFlag={budgetCheckpoint.flag}
       focusMode={features.focusMode}
+      initialWarningsLogged={warningsLogged}
     >
       <main className="workspace">
         <TaskNav tasks={navTasks} />
         <section className="task-column">
           <PauseBanner />
+          <TimeWarningBanner />
           <h1>{task.title}</h1>
           <p className="task-meta">{task.required ? "Required task" : "Optional task"}</p>
           <TaskContent task={task} />
