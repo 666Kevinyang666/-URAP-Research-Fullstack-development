@@ -1,4 +1,6 @@
-sid,task_id,revision_count,updated_at,content
-sample-none,creative,0,2026-11-07T00:19:12.917Z,
-sample-none,evidence-synthesis,0,2026-11-07T00:19:12.908Z,
-sample-none,strategy,1,2026-11-07T00:19:12.824Z,"Remember: lead with the insight, not the channel list."
+sid,task_id,revision_count,updated_at_utc,content
+sample-none,creative,1,2026-12-09T22:40:10.582Z,"TEST — automated check, please ignore. task 3 notes typed just before End work"
+sample-none,evidence-synthesis,0,2026-12-09T22:39:38.454Z,
+sample-none,strategy,2,2026-12-09T22:40:00.514Z,"TEST — automated check, please ignore. notes for task 1 (final, unsaved at End work)"
+sample-timelimit-none,strategy,2,2026-12-09T22:47:36.467Z,"TEST — automated check, please ignore. notes typed after warning 2"
+sample-withdraw-none,strategy,0,2026-12-09T22:39:30.059Z,

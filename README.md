@@ -596,7 +596,10 @@ See `prisma/schema.prisma`.
 | --- | --- | --- |
 | `session_start` | server | `userAgent` |
 | `session_resume` | server | `requestedVersion`, `versionMismatch`, `userAgent` |
-| `session_end` | server | `alreadyEnded`, `incompleteRequired` (task ids; always empty now that End work requires every required task), per-task `status` / `activeMs` / `aiRequestCount` / `revisionCount` |
+| `session_end` | server | `alreadyEnded`, `endReason` (`completed` / `time_limit`), `incompleteRequired` (task ids; empty for End work, which requires every required task; may list tasks when the time limit ended the session), per-task `status` / `activeMs` / `aiRequestCount` / `revisionCount` |
+| `session_time_limit` | server (work-time limit reached; just before `session_end`) | `incompleteRequired` (task ids), `sessionMaxMinutes`, `source` (`browser`: the open page ended it; `server`: a task page opened after the limit) |
+| `time_warning` | browser (work-time notice shown, once per notice) | `warningIndex`, `minutesLeft`, `sessionElapsedMs`, `clientTs` |
+| `idle_start` / `idle_end` | browser (`idleCutoffMinutes` set) | `idle_start`: `idleAfterMs` (the cutoff). `idle_end`: `idleMs` (idle time past the cutoff, not counted as active time), `endedBy` (`input` / `inactive`) |
 | `end_work_blocked` | server (`/api/session/end` refused) | `incompleteRequired` (task ids) |
 | `withdrawn` | server (`/api/session/withdraw`) | `withdrawnAt`, per-task `status` / `activeMs` / `aiRequestCount` / `revisionCount` |
 | `withdraw_prompt` / `withdraw_cancel` | browser (Withdraw confirm opened / dismissed) | `clientTs` |

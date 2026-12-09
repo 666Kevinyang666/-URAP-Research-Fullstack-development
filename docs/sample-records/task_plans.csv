@@ -1,7 +1,7 @@
-sid,task_id,purpose,good_enough,time_budget_minutes,created_at,updated_at
-sample-sustainable-a,strategy,A campaign concept Frame can run at regular ticket prices.,"It answers all four Submit items with a clear, testable recommendation.",1,2026-11-07T00:19:13.332Z,2026-11-07T00:19:13.332Z
-sample-sustainable-b,strategy,A campaign concept Frame can run at regular ticket prices.,"It answers all four Submit items with a clear, testable recommendation.",1,2026-11-07T00:19:13.350Z,2026-11-07T00:19:13.350Z
-sample-sustainable-a,evidence-synthesis,A clear answer to the brief.,It is specific and testable.,10,2026-11-07T00:19:13.613Z,2026-11-07T00:19:13.613Z
-sample-sustainable-a,creative,A clear answer to the brief.,It is specific and testable.,10,2026-11-07T00:19:13.637Z,2026-11-07T00:19:13.637Z
-sample-sustainable-b,evidence-synthesis,A clear answer to the brief.,It is specific and testable.,10,2026-11-07T00:19:13.709Z,2026-11-07T00:19:13.709Z
-sample-sustainable-b,creative,A clear answer to the brief.,It is specific and testable.,10,2026-11-07T00:19:13.731Z,2026-11-07T00:19:13.731Z
+sid,task_id,purpose,good_enough,time_budget_minutes,created_at_utc,updated_at_utc
+sample-sustainable-a,strategy,"TEST — automated check, please ignore. Purpose: a clear first draft.",All submit bullets answered in a few sentences each.,1,2026-12-09T22:39:35.976Z,2026-12-09T22:39:35.976Z
+sample-sustainable-a,evidence-synthesis,"TEST — automated check, please ignore. Purpose: a clear first draft.",All submit bullets answered in a few sentences each.,1,2026-12-09T22:39:46.492Z,2026-12-09T22:39:46.492Z
+sample-sustainable-a,creative,"TEST — automated check, please ignore. Purpose: a clear first draft.",All submit bullets answered in a few sentences each.,1,2026-12-09T22:41:40.364Z,2026-12-09T22:41:40.364Z
+sample-sustainable-a,optional-1,"TEST — automated check, please ignore. Purpose: a clear first draft.",All submit bullets answered in a few sentences each.,1,2026-12-09T22:43:03.253Z,2026-12-09T22:43:03.253Z
+sample-sustainable-b,strategy,"TEST — automated check, please ignore. Purpose: a clear first draft.",All submit bullets answered in a few sentences each.,600,2026-12-09T22:39:35.812Z,2026-12-09T22:39:35.812Z
+sample-withdraw-sustainable,strategy,"TEST — automated check, please ignore. Purpose: a clear first draft.",All submit bullets answered in a few sentences each.,30,2026-12-09T22:39:35.818Z,2026-12-09T22:39:35.818Z
