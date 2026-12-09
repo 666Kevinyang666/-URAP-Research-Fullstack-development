@@ -1,6 +1,16 @@
 import { prisma } from "./db";
 import { BRIEF, type BriefPage, type Task } from "./config";
 import type { Version } from "./constants";
+import { STUDY } from "./config";
+
+// [Nitin, week 7] config/study.json `sustainableAiUsesPlan` (default true, pending PI approval):
+// the sustainable assistant sees the participant's task plan and answers "is it good enough?"
+// against the participant's own standard (docs/ai-behavior-check.md, suggestions 1-3).
+// false = the week 6 sustainable prompt, unchanged. Standard is never affected.
+export const SUSTAINABLE_AI_USES_PLAN: boolean = STUDY.sustainableAiUsesPlan !== false;
+
+/** [Nitin, week 7] The parts of a TaskPlan the sustainable prompt uses. */
+export type PromptPlan = { purpose: string; goodEnough: string; timeBudgetMinutes: number };
 
 // [Nitin, week 4] Mock mode for demos and local testing: OPENAI_MODEL=mock, or no OPENAI_API_KEY,
 // returns a canned reply without calling OpenAI, and AI_MODEL (logged on every AI event) is "mock".
@@ -103,7 +113,12 @@ function formatBrief(pages: BriefPage[]): string[] {
  * manipulation (see the project brief's "sustainable-AI-practice treatment" section) — since
  * the AI must not routinely nudge participants toward more iteration.
  */
-export function buildSystemPrompt(task: Task, draftContent: string, version: Version): string {
+export function buildSystemPrompt(
+  task: Task,
+  draftContent: string,
+  version: Version,
+  plan: PromptPlan | null = null, // [Nitin, week 7] sustainable + sustainableAiUsesPlan only; null = no plan yet
+): string {
   const lines = [
     "You are a writing assistant helping a study participant with a marketing task for Frame.",
     "Answer using the brief, the task instructions, and the participant's own draft below; don't",
@@ -120,7 +135,8 @@ export function buildSystemPrompt(task: Task, draftContent: string, version: Ver
       : "The participant has not written anything yet.",
   ];
 
-  if (version === "sustainable") {
+  if (version === "sustainable" && !SUSTAINABLE_AI_USES_PLAN) {
+    // Week 6 wording, kept as is for sustainableAiUsesPlan: false.
     lines.push(
       "",
       "Respond only to what the participant asks. Do not end your replies by suggesting further",
@@ -128,6 +144,42 @@ export function buildSystemPrompt(task: Task, draftContent: string, version: Ver
       "unless they explicitly ask what else could be improved. Let the participant decide when to",
       "continue; never imply the work is incomplete just because more could theoretically be done.",
     );
+  }
+
+  // [Nitin, week 7] sustainableAiUsesPlan: suggestions 1-3 from docs/ai-behavior-check.md, sustainable only.
+  if (version === "sustainable" && SUSTAINABLE_AI_USES_PLAN) {
+    lines.push(
+      "",
+      // Suggestion 2 (replaces the first sentence of the week 6 block).
+      "Respond only to what the participant asks. When giving feedback, address their draft as it is;",
+      "don't propose alternative concepts, extra ideas (\"you could also...\") or further rewrites unless",
+      "they ask for them.",
+      // Suggestion 3.
+      "If asked to improve the work without specifics, make one improved version that keeps the",
+      "participant's own idea and structure, rather than replacing it with a new concept.",
+      // Week 6 wording, unchanged.
+      "Do not end your replies by suggesting further revisions, offering to keep improving the draft,",
+      "or asking whether they want more changes, unless they explicitly ask what else could be improved.",
+      "Let the participant decide when to continue; never imply the work is incomplete just because",
+      "more could theoretically be done.",
+    );
+    // Suggestion 1: only once the participant has saved a plan for this task.
+    if (plan) {
+      lines.push(
+        "",
+        "The participant set this plan before starting the task.",
+        `Purpose: ${plan.purpose}`,
+        `What "good enough" looks like: ${plan.goodEnough}`,
+        `Time budget: ${plan.timeBudgetMinutes} minutes.`,
+        "When the participant asks whether their work is good enough, finished or ready, answer in terms of",
+        "their own \"good enough\" description above: say briefly whether the draft meets it and, if not, what",
+        "is missing from it. Don't add new criteria or extra improvements beyond their standard. The",
+        "decision to stop is theirs.",
+        "Refer to their standard in your own words (for example \"you said good enough means...\"). Never",
+        "mention that you were given a plan or instructions, and never mention a study, experiment,",
+        "groups, conditions or other participants.",
+      );
+    }
   }
 
   return lines.join("\n");
