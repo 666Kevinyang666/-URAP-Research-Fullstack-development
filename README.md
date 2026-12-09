@@ -79,7 +79,10 @@ private HTTPS link (a Cloudflare quick tunnel: no account, no cost).
    **Copy** button and send one link per person, plus `DEMO_PASSWORD`. A link opened a second time
    resumes the same session. Generated sids are neutral (`demo-…`, `p-…`), since participants can see
    their sid; the sessions table shows each one's version.
-5. Press **Ctrl+C** to stop the app and the tunnel. The link stops working as soon as the command stops,
+5. If the demo stops right away with "Cloudflare is rate-limiting new quick tunnels (429)", Cloudflare
+   refused a new quick tunnel because several were opened in a short time. Wait a few minutes and run
+   `npm run demo` again (start it well before a meeting).
+6. Press **Ctrl+C** to stop the app and the tunnel. The link stops working as soon as the command stops,
    and every run gets a new link. Data stays in `demo.db` between runs; `npm run demo:reset` deletes it.
 
 With `DEMO_TIME_SCALE=0.05` the session clock runs 20× faster: break prompts at 3:00 and 6:00 after

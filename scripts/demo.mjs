@@ -132,9 +132,17 @@ const tunnel = isWindows
   : start("The tunnel", "npx", tunnelArgs);
 
 let announced = false;
+let rateLimitWarned = false;
 const onTunnelOutput = (data) => {
   const text = data.toString();
   if (process.env.DEMO_VERBOSE) process.stderr.write(text);
+  if (!rateLimitWarned && /status 429|Too Many Requests/i.test(text)) {
+    rateLimitWarned = true;
+    console.error(
+      "\n[demo] Cloudflare is rate-limiting new quick tunnels (429), usually after several starts in a row.\n" +
+        "[demo] Wait a few minutes (up to about an hour) and run npm run demo again. Locally, the app still works at http://localhost:3000 while it runs.",
+    );
+  }
   const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
   if (match && !announced) {
     announced = true;
