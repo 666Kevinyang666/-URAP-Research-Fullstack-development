@@ -7,6 +7,7 @@ import LinkCreator, { CopyButton } from "./LinkCreator";
 import LocalTime, { LocalZoneName } from "./LocalTime";
 import { TASKS } from "@/lib/config";
 import { SESSION_MAX_MINUTES } from "@/lib/timing";
+import { PRICING_AS_OF } from "@/lib/cost";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Study admin" };
@@ -204,8 +205,8 @@ export default async function AdminPage() {
           One session: use its JSON link in the table, or add <code>&amp;sid=…</code> to any export link.
         </p>
         <p className="admin-hint">
-          AI cost is an estimate from logged token usage and <code>config/pricing.json</code> (verify prices against
-          OpenAI&apos;s pricing page). <code>ai_usage.csv</code> has one row per AI reply; <code>npm run cost-report</code>{" "}
+          AI cost is an estimate from logged token usage and <code>config/pricing.json</code> (prices checked against
+          OpenAI&apos;s pricing page on {PRICING_AS_OF}). <code>ai_usage.csv</code> has one row per AI reply; <code>npm run cost-report</code>{" "}
           writes the full report and study projection.
         </p>
       </section>

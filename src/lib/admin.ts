@@ -435,7 +435,7 @@ export async function exportJson(sid?: string) {
   }
   const aiCost = {
     pricingAsOf: PRICING_AS_OF,
-    note: "Estimated from logged usage with config/pricing.json; verify prices against OpenAI's pricing page.",
+    note: "Estimated from logged usage with config/pricing.json (checked against OpenAI's pricing page on that date).",
     calls: tables.ai_usage.length,
     totalUsd: Number(tables.ai_usage.reduce((a, r) => a + (typeof r.cost_usd === "number" ? r.cost_usd : 0), 0).toFixed(6)),
   };

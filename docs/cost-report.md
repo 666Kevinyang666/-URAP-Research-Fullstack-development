@@ -1,7 +1,7 @@
 # AI cost report
 
-Generated 2026-11-13 by `npm run cost-report` from `demo.db` (sids starting with `pilot-`).
-Prices: `config/pricing.json` (as of 2026-11-13, **not yet verified against OpenAI's pricing page**).
+Generated 2026-12-09 by `npm run cost-report` from `demo.db` (sids starting with `pilot-`, since 2026-11-13).
+Prices: `config/pricing.json` (as of 2026-12-09, **verified**).
 Models in the data: `gpt-5.6-terra`.
 
 ## Summary
@@ -56,17 +56,17 @@ Linear fit: input ≈ 921 + 333 × turn tokens (turns past 11 held flat by the h
 
 | AI requests / AI-arm participant | none / participant | standard / participant | sustainable / participant | Study total (flat) | Study total (length-adjusted) | Length-adjusted, no caching |
 | --- | --- | --- | --- | --- | --- | --- |
-| 30 | $0.0045 | $0.15 | $0.16 | **$34.64** | $40.33 | $63.70 |
-| 60 | $0.0045 | $0.30 | $0.30 | **$67.31** | $87.32 | $149.60 |
-| 120 | $0.0045 | $0.60 | $0.60 | **$132.64** | $181.31 | $321.40 |
+| 30 | $0.0075 | $0.16 | $0.16 | **$35.14** | $40.83 | $64.19 |
+| 60 | $0.0075 | $0.30 | $0.30 | **$67.80** | $87.82 | $150.10 |
+| 120 | $0.0075 | $0.60 | $0.60 | **$133.13** | $181.80 | $321.90 |
 
 ### gpt-5.6-luna (same tokens, repriced)
 
 | AI requests / AI-arm participant | none / participant | standard / participant | sustainable / participant | Study total (flat) | Study total (length-adjusted) | Length-adjusted, no caching |
 | --- | --- | --- | --- | --- | --- | --- |
-| 30 | $0.0004 | $0.02 | $0.02 | **$3.46** | $4.03 | $6.37 |
-| 60 | $0.0004 | $0.03 | $0.03 | **$6.73** | $8.73 | $14.96 |
-| 120 | $0.0004 | $0.06 | $0.06 | **$13.26** | $18.13 | $32.14 |
+| 30 | $0.0007 | $0.02 | $0.02 | **$3.51** | $4.08 | $6.42 |
+| 60 | $0.0007 | $0.03 | $0.03 | **$6.78** | $8.78 | $15.01 |
+| 120 | $0.0007 | $0.06 | $0.06 | **$13.31** | $18.18 | $32.19 |
 
 ### Terra vs Luna
 
@@ -75,18 +75,18 @@ Linear fit: input ≈ 921 + 333 × turn tokens (turns past 11 held flat by the h
 | Measured calls, repriced | $0.1854 | $0.0185 |
 | Avg task call | $0.00495 | $0.00049 |
 | Avg interview follow-up | $0.00150 | $0.00015 |
-| Study total at 30 requests (flat) | $34.64 | $3.46 |
-| Study total at 60 requests (flat) | $67.31 | $6.73 |
-| Study total at 120 requests (flat) | $132.64 | $13.26 |
+| Study total at 30 requests (flat) | $35.14 | $3.51 |
+| Study total at 60 requests (flat) | $67.80 | $6.78 |
+| Study total at 120 requests (flat) | $133.13 | $13.31 |
 
 Luna figures reprice the tokens Terra used. A different model may write longer or shorter replies, so test Luna directly before relying on them.
 
 ## Assumptions
 
-- Prices are from `config/pricing.json` (as of 2026-11-13) and **have not been verified** against OpenAI's pricing page.
+- Prices are from `config/pricing.json` (as of 2026-12-09) and were verified against OpenAI's pricing page.
 - Cost = (input − cached) × input price + cached × cached-input price + output × output price. Reasoning tokens are part of `completion_tokens` and billed as output. `cache_write_tokens`, if reported, is billed at the normal input price (no surcharge assumed).
 - Only successful replies with logged `usage` are counted. Failed calls (`ai_error`, `interview_error`), mock replies and scripted interview lines have no usage and cost $0 here; OpenAI may still bill a failed call's input.
-- Projection, flat: N requests × the measured average task-call cost, plus interview follow-ups (none 3, standard 4, sustainable 5 per participant, from `config/interview.json`) × the measured average follow-up cost.
+- Projection, flat: N requests × the measured average task-call cost, plus interview follow-ups (none 5, standard 5, sustainable 5 per participant, from `config/interview.json`) × the measured average follow-up cost.
 - Projection, length-adjusted: N requests split evenly over the 3 required tasks; input per call follows the fitted growth by turn, capped at the 20-message history limit, with the measured cached share. Longer conversations than the pilot's make this the better guide at 60–120 requests.
 - Caching: 71% of task-assistant input was cached in the measured calls. Scripted test runs send messages seconds apart; real participants pause for minutes, and OpenAI's prompt cache can expire in between, so the "no caching" column is the upper bound for input cost.
 - Drafts are assumed to be about as long as in the measured sessions; the system prompt includes the current draft, so longer drafts raise input cost.
