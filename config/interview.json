@@ -1,5 +1,5 @@
 {
-  "_note": "Question 1 is from the PI's interview guide. Questions 2-5 are DRAFTS for PI review. versions: which study versions are asked the question (omit = all). After each answer the interviewer asks one short follow-up, then the next question.",
+  "_note": "Question 1 is from the PI's interview guide. Questions 2-5 are DRAFTS for PI review. versions: which study versions are asked the question (omit = all). substitute: true marks a neutral stand-in for a question a version doesn't get (AI use, check-ins), asked only when config/study.json interviewEqualLength is true, so every version gets 5 questions. Substitutes must not mention AI, peers, conditions or other groups. After each answer the interviewer asks one short follow-up, then the next question.",
   "questions": [
     {
       "id": "experience",
@@ -22,10 +22,24 @@
       "text": "How did you use the AI assistant, and did it change when you decided to stop working on a task?"
     },
     {
+      "id": "checking_work",
+      "draft": true,
+      "substitute": true,
+      "versions": ["none"],
+      "text": "What, if anything, did you do to check or improve your answers before finishing?"
+    },
+    {
       "id": "check_ins",
       "draft": true,
       "versions": ["sustainable"],
       "text": "During the session you had some check-ins: the time-budget check, the break prompts, and the conversation with another participant. How, if at all, did they affect how you worked?"
+    },
+    {
+      "id": "more_time",
+      "draft": true,
+      "substitute": true,
+      "versions": ["none", "standard"],
+      "text": "If you had more time, what would you have changed, and why?"
     }
   ],
   "mockFollowUp": "Thanks, can you say a bit more about that?"

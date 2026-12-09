@@ -1,20 +1,29 @@
 import { prisma } from "./db";
 import type { Version } from "./constants";
 import interviewConfig from "@config/interview.json";
+import { STUDY } from "./config"; // [Nitin, week 7]
 
 // [Nitin, week 4] The guide is now a list of { id, text, versions?, draft? } (config/interview.json),
 // and the flow is driven here instead of by the model: question -> one AI follow-up -> next
 // question -> ... -> closing. Only the follow-ups are model-generated; the guide's questions are
 // asked word for word.
-type GuideQuestion = { id: string; text: string; versions?: string[]; draft?: boolean };
+type GuideQuestion = { id: string; text: string; versions?: string[]; draft?: boolean; substitute?: boolean };
 const QUESTIONS: GuideQuestion[] = interviewConfig.questions;
+
+// [Nitin, week 7] config/study.json `interviewEqualLength` (default true): versions that skip the AI
+// or check-in questions get neutral substitute questions (`substitute: true` in config/interview.json)
+// so every version is asked the same number of questions. false = substitutes are never asked
+// (none 3, standard 4, sustainable 5, as in week 6).
+export const INTERVIEW_EQUAL_LENGTH: boolean = STUDY.interviewEqualLength !== false;
 const MOCK_FOLLOW_UP: string = interviewConfig.mockFollowUp;
 
 export type InterviewMessage = { id: number; role: "user" | "assistant"; content: string; timestamp: string };
 
 /** [Nitin, week 4] Guide questions asked in this version (AI and peer questions are skipped where they don't apply). */
 export function getInterviewQuestions(version: Version): GuideQuestion[] {
-  return QUESTIONS.filter((q) => !q.versions || q.versions.includes(version));
+  return QUESTIONS.filter(
+    (q) => (!q.versions || q.versions.includes(version)) && (INTERVIEW_EQUAL_LENGTH || !q.substitute), // [Nitin, week 7]
+  );
 }
 
 /**
