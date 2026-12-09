@@ -22,7 +22,7 @@ Requires Node.js 20+ and Git.
 git clone https://github.com/666Kevinyang666/-URAP-Research-Fullstack-development.git urap-prototype
 cd urap-prototype
 cp .env.example .env   # DATABASE_URL defaults to file:./dev.db if left empty
-npm install            # also runs `prisma generate`
+npm ci                 # exact versions from package-lock.json; also runs `prisma generate`
 npm run dev            # applies migrations, then starts http://localhost:3000
 ```
 
@@ -32,12 +32,19 @@ npm run dev            # applies migrations, then starts http://localhost:3000
 git clone https://github.com/666Kevinyang666/-URAP-Research-Fullstack-development.git urap-prototype
 cd urap-prototype
 cp .env.example .env
-npm install
+npm ci
 npm run dev
 ```
 
 (In PowerShell, use `Copy-Item .env.example .env` instead of `cp`.) The server keeps running in that
-terminal; stop it with Ctrl+C.
+terminal; stop it with Ctrl+C. To try a branch that isn't merged yet, add `-b <branch>` to
+`git clone` (or run `git switch <branch>` and `npm ci` again in an existing copy). For a quick local
+test without an OpenAI key, set `OPENAI_MODEL=mock` and, to see the timed prompts within minutes,
+`DEMO_TIME_SCALE=0.05` in `.env`.
+
+`npm run dev` may rewrite `AGENTS.md` (a notes file the installed Next.js version maintains); the
+committed copy matches Next 16.5.1, so a fresh clone stays clean. If a later Next version changes it,
+commit the new copy.
 
 `.env` settings (the file is gitignored; never commit it):
 
