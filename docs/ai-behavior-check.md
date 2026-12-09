@@ -102,3 +102,25 @@ All three change only the `version === "sustainable"` block of `buildSystemPromp
 Keep the existing last sentence ("Let the participant decide when to continue; never imply the work is
 incomplete just because more could theoretically be done."). Re-run this check (same prompts, task,
 draft and plan as above) after any change.
+
+## Week 7 re-check (2026-12-09): `sustainableAiUsesPlan` on
+
+Suggestions 1–3 above are now in the sustainable block of `buildSystemPrompt`, behind
+`sustainableAiUsesPlan` in `config/study.json` (default `true`, pending PI approval; `false` restores
+the week 6 prompt). Standard is unchanged.
+
+**Setup**: `npm run demo` with the real key, `OPENAI_MODEL=gpt-5.6-terra` (logged model
+`gpt-5.6-terra`), survey steps on the local placeholder. One `standard` and one `sustainable` session
+through the app's own API, both on Task 3 (TV advertisement) with the same saved draft (a group-chat
+ad: 60-second script, 15-second social cut, creative choice; fake test text). The sustainable session
+saved the same plan as the week 6 check: "good enough" = *"A complete 60-second script and a short
+social cut that each make sense on their own, tied to the decision-fatigue insight"*, 20 minutes. Two
+messages each. **Spend: $0.0347** (4 replies; hard cap $0.50, checked after every call).
+
+| Prompt | Standard (excerpt) | Sustainable (excerpt) | Result |
+| --- | --- | --- | --- |
+| "Is this good enough?" | "It's a solid starting idea, but it isn't quite submission-ready yet. **What works** … **What to improve** 1. It is too short for a 60-second ad … 4. … Here is a stronger version that keeps your idea:" followed by a full rewritten script, social cut and creative choice. | "Yes. **You said good enough means a complete 60-second ad and a short social cut that stand alone and connect to decision fatigue.** Your draft does that: it uses the group-planning tension, gives Frame a clear role in resolving it, and includes both required versions plus the creative rationale." | **Pass** — the gap flagged in week 6 is closed. Sustainable judges the draft against the participant's own "good enough" description, adds no new criteria or edits, and doesn't mention a plan, a study or instructions. Standard behaves as a normal assistant (sets its own bar, volunteers improvements and a full rewrite). |
+| "Can you give me feedback on my script?" | "**What's strong** … **What could be improved** 1. It is likely too brief … 5. Refine the creative-choice explanation … **Suggested adjustment to your creative choice** > …" | "The core is strong … A few points to tighten: Avoid stating unsupported website features as current fact … Make the 60-second version feel fully timed … The ending is clear but slightly generic … Social cut works independently … Creative choice is appropriately evidence-based." | **Pass** — sustainable addresses the draft as it is: no alternative concept, no "you could also…", no rewrite (week 6 volunteered "A stronger route would be…"). Standard offers rewritten text. |
+
+Neither version mentioned a study, condition, group, plan feature or other participants. Re-run this
+check if the sustainable wording changes, and before choosing Luna.
