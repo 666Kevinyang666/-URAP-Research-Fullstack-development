@@ -41,3 +41,42 @@ export const PEER_CHECKIN_MS = sessionMinutesToMs(STUDY.peerCheckinMinutes ?? 90
 export function elapsedSince(workStartedAt: Date | number, now: Date | number = Date.now()): number {
   return Math.max(0, Number(now) - Number(workStartedAt));
 }
+
+// ---- Session time limit (every version) ----
+// The study session is 3 hours. Work ends automatically at sessionMaxMinutes on the session
+// clock (default 165:00, leaving about 15 minutes for the end survey and interview), even if
+// required tasks are incomplete. Neutral notices at sessionWarningMinutes (default 150:00 and
+// 160:00). Scaled by demoTimeScale / DEMO_TIME_SCALE like the other session-clock timings.
+// Enforced on the server too (@/lib/timeLimit).
+
+const rawMax: unknown = STUDY.sessionMaxMinutes;
+/** Configured work-time limit in (unscaled) minutes, or null if the limit is off. */
+export const SESSION_MAX_MINUTES: number | null = typeof rawMax === "number" && rawMax > 0 ? rawMax : null;
+
+/** Work-time limit in (scaled) ms, or null if off. */
+export const SESSION_MAX_MS: number | null = SESSION_MAX_MINUTES === null ? null : sessionMinutesToMs(SESSION_MAX_MINUTES);
+
+/** Warning times, ascending, with the (unscaled) minutes of work time left at each. */
+export const SESSION_WARNINGS: { atMs: number; minutesLeft: number }[] =
+  SESSION_MAX_MINUTES === null
+    ? []
+    : ((STUDY.sessionWarningMinutes ?? []) as number[])
+        .filter((m) => typeof m === "number" && m > 0 && m < SESSION_MAX_MINUTES!)
+        .sort((a, b) => a - b)
+        .map((m) => ({ atMs: sessionMinutesToMs(m), minutesLeft: Math.round(SESSION_MAX_MINUTES! - m) }));
+
+/** Neutral notice shown at each warning time (every version). */
+export function timeWarningMessage(minutesLeft: number): string {
+  return `About ${minutesLeft} minute${minutesLeft === 1 ? "" : "s"} of work time remain. Please make sure your required tasks are complete.`;
+}
+
+export const TIME_LIMIT_MESSAGE = "Work time is over. Your work has been saved.";
+
+// ---- Idle cutoff (every version; off by default) ----
+// With idleCutoffMinutes set, active task time stops after that many minutes with no keyboard,
+// mouse, touch or scroll input on the task page, and resumes on the next input (idle_start /
+// idle_end). Measured in real minutes, like active time and the task time budget (not scaled by
+// demoTimeScale). null = off: active time counts whenever the page is open, visible and unpaused.
+const rawIdle: unknown = STUDY.idleCutoffMinutes;
+export const IDLE_CUTOFF_MS: number | null =
+  typeof rawIdle === "number" && rawIdle > 0 ? Math.round(rawIdle * 60_000) : null;

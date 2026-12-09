@@ -5,8 +5,16 @@ import type { DraftStatus } from "@/lib/constants";
 import type { Plan } from "@/lib/plans";
 import { useRouter } from "next/navigation";
 import { logClientEvent, post } from "@/lib/clientApi";
-import { BREAK_LENGTH_MS, elapsedSince } from "@/lib/timing";
+import {
+  BREAK_LENGTH_MS,
+  IDLE_CUTOFF_MS,
+  SESSION_MAX_MS,
+  SESSION_WARNINGS,
+  elapsedSince,
+  timeWarningMessage,
+} from "@/lib/timing";
 import { useActiveTime } from "./useActiveTime";
+import { useIdle } from "./useIdle";
 import { enterFullscreen, fullscreenSupported, useFocusMode, type FocusAway } from "./useFocusMode";
 
 /** Why the session is paused. "break" = "Take a 5-minute break" from a break prompt. */
@@ -64,6 +72,13 @@ type WorkspaceValue = {
   registerFlush: (fn: () => Promise<unknown>) => () => void;
   /** Register a getter for the editor's current text (sent with End work and Withdraw). */
   registerContentGetter: (fn: (() => string) | null) => void;
+  /** Register a getter for the drafting notes' current text (features.notesPad; sent with End work and Withdraw). */
+  registerNotesGetter: (fn: (() => string) | null) => void;
+  /** Index into SESSION_WARNINGS of the work-time notice on screen, or null. */
+  timeWarning: number | null;
+  dismissTimeWarning: () => void;
+  /** idleCutoffMinutes: true while the participant is idle past the cutoff (active time stopped). */
+  idle: boolean;
   /** The editor's current (possibly unsaved) text. */
   getContent: () => string;
   leaveTo: (url: string) => Promise<void>;
@@ -97,6 +112,8 @@ type Props = {
   initialFlag: FlagInfo | null;
   /** features.focusMode. Task switches then navigate client-side, which keeps full screen. */
   focusMode: boolean;
+  /** Work-time warnings (indices into SESSION_WARNINGS) already logged, so a refresh doesn't log them again. */
+  initialWarningsLogged: number[];
   children: React.ReactNode;
 };
 
@@ -113,6 +130,7 @@ export function WorkspaceProvider(props: Props) {
   const needsPlan = props.planRequired && plan === null;
   const flushers = useRef(new Set<() => Promise<unknown>>());
   const contentGetter = useRef<(() => string) | null>(null);
+  const notesGetter = useRef<(() => string) | null>(null);
   const openPromptRef = useRef<string | null>(null);
   const promptsStoppedRef = useRef(false);
 
@@ -136,11 +154,14 @@ export function WorkspaceProvider(props: Props) {
     onAway: () => void flushAllRef.current(),
   });
 
+  // idleCutoffMinutes (off by default): idle time past the cutoff doesn't count either.
+  const idle = useIdle(taskId, IDLE_CUTOFF_MS, !paused && focusAway === null && !promptsStopped);
+
   // Away time (focus mode) doesn't count as active task time.
   const { activeMs, flush: flushActiveTime } = useActiveTime(
     taskId,
     props.initialActiveMs,
-    !paused && focusAway === null,
+    !paused && focusAway === null && !idle,
     props.activeTimeFlushIntervalMs,
   );
 
@@ -155,6 +176,10 @@ export function WorkspaceProvider(props: Props) {
 
   const registerContentGetter = useCallback((fn: (() => string) | null) => {
     contentGetter.current = fn;
+  }, []);
+
+  const registerNotesGetter = useCallback((fn: (() => string) | null) => {
+    notesGetter.current = fn;
   }, []);
 
   const flushAll = useCallback(async () => {
@@ -190,14 +215,22 @@ export function WorkspaceProvider(props: Props) {
   }, []);
 
   // End work and Withdraw stop all treatment prompts and focus mode first. If the server
-  // refuses, work continues as before.
+  // refuses, work continues as before. The editor's and the notes' current text go with the
+  // request, so the final save works even after the work-time limit (when autosaves are refused).
   const stopAndPost = useCallback(
-    async (url: string, then: (data: { next?: string }) => void) => {
+    async (url: string, then: (data: { next?: string }) => void, extra: Record<string, unknown> = {}) => {
       promptsStoppedRef.current = true;
       setPromptsStopped(true);
       try {
         await flushAll();
-        then(await post<{ next?: string }>(url, { taskId, content: contentGetter.current?.() }));
+        then(
+          await post<{ next?: string }>(url, {
+            taskId,
+            content: contentGetter.current?.(),
+            notes: notesGetter.current?.(),
+            ...extra,
+          }),
+        );
       } catch (e) {
         promptsStoppedRef.current = false;
         setPromptsStopped(false);
@@ -214,6 +247,62 @@ export function WorkspaceProvider(props: Props) {
     () => stopAndPost("/api/session/withdraw", (data) => window.location.assign(data.next ?? "/exit")),
     [stopAndPost],
   );
+
+  // ---- Work-time limit (sessionMaxMinutes, every version) ----
+  // Neutral notice at each sessionWarningMinutes time (time_warning, logged once each); at the
+  // limit, the work period ends automatically (the server allows it once the limit has passed,
+  // even with required tasks incomplete) and the page reloads to "Work time is over".
+  const [timeWarning, setTimeWarning] = useState<number | null>(null);
+  const warningsSeenRef = useRef(new Set(props.initialWarningsLogged));
+  const dismissedWarningRef = useRef<number | null>(null);
+  const timeLimitStartedRef = useRef(false);
+  useEffect(() => {
+    if (SESSION_MAX_MS === null) return;
+    const maxMs = SESSION_MAX_MS;
+    const tick = () => {
+      const elapsed = sessionElapsedMs();
+      if (elapsed === null) return;
+      if (elapsed >= maxMs) {
+        if (timeLimitStartedRef.current) return;
+        timeLimitStartedRef.current = true;
+        setTimeWarning(null);
+        const attempt = (n: number) =>
+          stopAndPost("/api/session/end", () => window.location.reload(), { reason: "time_limit" }).catch(() => {
+            // e.g. offline: keep trying; the server also ends the session on the next page load.
+            if (n < 20) setTimeout(() => attempt(n + 1), 3000);
+            else window.location.reload();
+          });
+        void attempt(0);
+        return;
+      }
+      if (promptsStoppedRef.current) return;
+      let latest = -1;
+      SESSION_WARNINGS.forEach((w, i) => {
+        if (elapsed >= w.atMs) latest = i;
+      });
+      if (latest < 0) return;
+      if (!warningsSeenRef.current.has(latest)) {
+        warningsSeenRef.current.add(latest);
+        logClientEvent(taskId, "time_warning", {
+          warningIndex: latest,
+          minutesLeft: SESSION_WARNINGS[latest].minutesLeft,
+          sessionElapsedMs: Math.round(elapsed),
+        });
+        dismissedWarningRef.current = null;
+      }
+      if (dismissedWarningRef.current !== latest) setTimeWarning(latest);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [sessionElapsedMs, stopAndPost, taskId]);
+
+  const dismissTimeWarning = useCallback(() => {
+    setTimeWarning((w) => {
+      dismissedWarningRef.current = w;
+      return null;
+    });
+  }, []);
 
   // Pausing stops the clock immediately (setPaused), then saves and records the pause.
   const pause = useCallback(
@@ -277,6 +366,10 @@ export function WorkspaceProvider(props: Props) {
       setFlag,
       registerFlush,
       registerContentGetter,
+      registerNotesGetter,
+      timeWarning,
+      dismissTimeWarning,
+      idle,
       getContent,
       leaveTo,
       endWork,
@@ -306,6 +399,10 @@ export function WorkspaceProvider(props: Props) {
       flag,
       registerFlush,
       registerContentGetter,
+      registerNotesGetter,
+      timeWarning,
+      dismissTimeWarning,
+      idle,
       getContent,
       leaveTo,
       endWork,
@@ -401,6 +498,20 @@ export function PauseBanner() {
         Resume
       </button>
       {pauseError && <p className="save-status not-saved">{pauseError}</p>}
+    </div>
+  );
+}
+
+/** Work-time notice (sessionWarningMinutes), every version. Calm and non-blocking. */
+export function TimeWarningBanner() {
+  const { timeWarning, dismissTimeWarning } = useWorkspace();
+  if (timeWarning === null) return null;
+  return (
+    <div className="time-warning" role="status" id="time-warning">
+      <p>{timeWarningMessage(SESSION_WARNINGS[timeWarning].minutesLeft)}</p>
+      <button type="button" className="link-button" onClick={dismissTimeWarning}>
+        OK
+      </button>
     </div>
   );
 }

@@ -587,3 +587,20 @@ textarea.editor {
   color: #b00020;
   font-weight: bold;
 }
+
+/* Work-time notice (sessionWarningMinutes): calm, neutral, non-blocking; same in every version. */
+.time-warning {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  border: 1px solid #9db4cf;
+  background: #f1f6fb;
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin: 0 0 8px;
+}
+
+.time-warning p {
+  margin: 0;
+  flex: 1;
+}

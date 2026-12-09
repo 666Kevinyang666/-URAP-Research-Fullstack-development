@@ -39,6 +39,11 @@ export const CLIENT_EVENT_TYPES = [
   "window_focus",
   "focus_overlay_shown",
   "focus_returned",
+  // Work-time limit notice (every version).
+  "time_warning",
+  // Idle cutoff (idleCutoffMinutes; off by default).
+  "idle_start",
+  "idle_end",
 ] as const;
 
 export const SID_COOKIE = "sid";
